@@ -693,7 +693,7 @@ def paint_spill(scene, noise):
     ImageDraw.Draw(gap).polygon(scale([(0.392, 0.700), (0.410, 0.700),
                                        (0.420, 0.822), (0.398, 0.822)]), fill=255)
     refl_f *= (1.0 - to_f(blur(gap, 7.0)) * 0.85)
-    screen(scene, (1.0, 0.93, 0.78), refl_f * 0.62)
+    screen(scene, (1.0, 0.94, 0.80), refl_f * 0.82)
 
     # a sliver of the cat reflected at the far side of the puddle
     catref = mask_img()
@@ -704,7 +704,15 @@ def paint_spill(scene, noise):
 
     # specular rim around the meniscus
     menis = np.clip(to_f(blur(pm, 3.2)) - to_f(blur(pm, 1.0)), 0, 1) * table_clip
-    screen(scene, (1.0, 0.95, 0.84), menis * 0.70)
+    screen(scene, (1.0, 0.95, 0.84), menis * 0.80)
+
+    # a broad glossy sheen streak across the front of the puddle -- sells
+    # the wet, liquid surface at a glance
+    glint = mask_img()
+    dgl = ImageDraw.Draw(glint)
+    dgl.ellipse([P(0.350), P(0.792), P(0.476), P(0.812)], fill=255)
+    dgl.ellipse([P(0.432), P(0.772), P(0.500), P(0.786)], fill=180)
+    screen(scene, (1.0, 0.98, 0.92), to_f(blur(glint, 7.0)) * puddle * 0.75)
 
     # concentric ripples where the stream is still landing
     rip = mask_img()
@@ -776,13 +784,15 @@ def paint_pawprints(scene):
     """coffee pawprints walking out of the puddle toward the cat"""
     table_clip = poly_mask([(-0.05, TABLE_BACK), (1.05, TABLE_BACK),
                             (1.05, TABLE_EDGE), (-0.05, TABLE_EDGE)], smooth=1.0)
-    prints = [(0.612, 0.798, 1.00, -6.0), (0.658, 0.808, 0.80, 2.0),
-              (0.700, 0.816, 0.58, -3.0), (0.736, 0.822, 0.34, 4.0)]
+    # a short trail stepping out of the puddle toward the cat's near paw,
+    # the stain fading as the coffee wears off with each step
+    prints = [(0.586, 0.796, 1.00, -7.0), (0.612, 0.806, 0.72, 5.0),
+              (0.636, 0.812, 0.48, -4.0)]
     acc = np.zeros((SS, SS), dtype=np.float32)
     for (cx, cy, strength, rot) in prints:
         im = mask_img()
         d = ImageDraw.Draw(im)
-        s = 0.0195
+        s = 0.0210
         rad = math.radians(rot)
         ca, sa = math.cos(rad), math.sin(rad)
 
@@ -798,9 +808,13 @@ def paint_pawprints(scene):
             put(ox, oy, rr, rr * 0.92)
         acc = np.maximum(acc, to_f(blur(im, 2.2)) * strength)
     acc *= table_clip
-    over(scene, (0.247, 0.137, 0.082), acc * 0.86)
+    # soaked-in halo first, then the darker stain on top
+    multiply(scene, (0.52, 0.36, 0.26), np.clip(to_f(blur(
+        Image.fromarray((np.clip(acc, 0, 1) * 255).astype(np.uint8), "L"), 7.0))
+        - acc, 0, 1) * 0.6)
+    over(scene, (0.173, 0.086, 0.047), acc * 0.92)
     # a damp sheen on the freshest prints
-    screen(scene, (1.0, 0.90, 0.72), np.clip(acc - 0.55, 0, 1) * 0.35)
+    screen(scene, (1.0, 0.90, 0.72), np.clip(acc - 0.55, 0, 1) * 0.30)
 
 
 # --------------------------------------------------------------------------
@@ -825,6 +839,9 @@ def paint_cat(scene, noise):
     # ---------------- cast shadow on the table ---------------------------
     cast_shadow(scene, 0.760, 0.818, 0.205, 0.050, 30.0, 0.62)
     cast_shadow(scene, 0.740, 0.814, 0.140, 0.028, 11.0, 0.55)
+    # tight contact shadows ground each planted forepaw
+    cast_shadow(scene, 0.660, 0.823, 0.050, 0.014, 6.0, 0.52)
+    cast_shadow(scene, 0.763, 0.823, 0.050, 0.014, 6.0, 0.52)
 
     # ---------------- tail (behind the body) -----------------------------
     tail_c = catmull(scale(CAT["tail"]), closed=False, samples=22)
@@ -878,34 +895,29 @@ def paint_cat(scene, noise):
         dt.line([pt(tx, 0.792), pt(tx, 0.806)], fill=255, width=int(P(0.0028)))
     multiply(scene, (0.72, 0.66, 0.62), to_f(blur(toes, 3.0)) * pawm * 0.8)
 
-    # ---------------- the hovering paw -----------------------------------
-    arm_c = catmull(scale([(0.642, 0.556), (0.600, 0.620), (0.556, 0.664),
-                           (0.524, 0.684)]), closed=False, samples=22)
-    aw = [P(0.040 - 0.012 * (i / (len(arm_c) - 1))) for i in range(len(arm_c))]
-    armm = poly_mask([(x / SS, y / SS) for (x, y) in taper(arm_c, aw)], smooth=2.2)
-    hpawm = ellipse_mask(0.514, 0.692, 0.036, 0.029, 2.4)
-    hover = np.clip(armm + hpawm, 0, 1)
-    # drop a little shadow of the raised arm onto the body first
-    multiply(scene, (0.45, 0.42, 0.45),
-             to_f(blur(Image.fromarray((np.clip(hover, 0, 1) * 255).astype(np.uint8),
-                                       "L"), 16.0)) * bodym * 0.45)
-    hovercol = paint_form(hover, FUR_WHITE, radius=24.0, ambient=0.52,
-                          diffuse=0.76, diff_color=(1.0, 0.94, 0.84),
-                          spec=0.07, rim=0.38, occl=0.28,
-                          texture=noise, tex_amt=0.10)
-    over(scene, hovercol, hover)
-    htoes = mask_img()
-    dht = ImageDraw.Draw(htoes)
-    for i, ang in enumerate((-0.35, 0.0, 0.35)):
-        dht.line([(P(0.514 + math.sin(ang) * 0.016), P(0.692 + 0.012)),
-                  (P(0.514 + math.sin(ang) * 0.030), P(0.692 + 0.026))],
-                 fill=255, width=int(P(0.0030)))
-    multiply(scene, (0.70, 0.64, 0.60), to_f(blur(htoes, 3.0)) * hpawm * 0.85)
-    # contact shadow on the table proving the paw is airborne
-    cast_shadow(scene, 0.536, 0.792, 0.048, 0.013, 13.0, 0.42)
+    # ---------------- second (left) front leg, planted neatly -----------
+    # both forepaws set down together -> a prim, composed "I have simply
+    # been sitting here" pose, nowhere near the mug
+    leg2m = poly_mask([(0.636, 0.648), (0.684, 0.648), (0.690, 0.792),
+                       (0.692, 0.812), (0.628, 0.814), (0.626, 0.790)], smooth=2.4)
+    paw2m = ellipse_mask(0.658, 0.804, 0.042, 0.022, 2.4)
+    plant2 = np.clip(leg2m + paw2m, 0, 1)
+    # a soft valley shadow between the two forelegs
+    multiply(scene, (0.55, 0.50, 0.52),
+             ellipse_mask(0.712, 0.770, 0.028, 0.10, 12.0) * bodym * 0.30)
+    plant2col = paint_form(plant2, FUR_WHITE, radius=26.0, ambient=0.50,
+                           diffuse=0.72, diff_color=(1.0, 0.94, 0.84),
+                           spec=0.05, rim=0.30, occl=0.30,
+                           texture=noise, tex_amt=0.10)
+    over(scene, plant2col, plant2)
+    toes2 = mask_img()
+    dt2 = ImageDraw.Draw(toes2)
+    for tx in (0.644, 0.658, 0.672):
+        dt2.line([pt(tx, 0.792), pt(tx, 0.806)], fill=255, width=int(P(0.0028)))
+    multiply(scene, (0.72, 0.66, 0.62), to_f(blur(toes2, 3.0)) * paw2m * 0.8)
 
     # fur fringe over the whole dark silhouette
-    silh = np.clip(bodym + hover + plant, 0, 1)
+    silh = np.clip(bodym + plant2 + plant, 0, 1)
     f1 = fur_pass(bodym, count=2400, length=15.0, width=3, seed=SEED + 41)
     over(scene, (0.110, 0.106, 0.122), f1 * 0.34)
     lit = (np.linspace(0, 1, SS, dtype=np.float32)[None, :] < 0.655).astype(np.float32)
@@ -969,8 +981,10 @@ def paint_cat(scene, noise):
     over(scene, (0.97, 0.95, 0.92), mf * 0.40)
 
     # ---------------- eyes ------------------------------------------------
+    # a slight up-and-away glance -- the "I was looking at the ceiling,
+    # officer, I never saw the mug" innocent aversion
     for ex in (0.671, 0.759):
-        draw_eye(scene, ex, 0.374)
+        draw_eye(scene, ex, 0.374, gaze=(0.30, -0.34))
 
     # brow tufts: a worried little arch over each eye
     brow = mask_img()
@@ -1023,64 +1037,72 @@ def paint_cat(scene, noise):
     over(scene, (0.90, 0.78, 0.60), to_f(blur(tufts, 1.8)) * 0.40)
 
 
-def draw_eye(scene, cx, cy):
+def draw_eye(scene, cx, cy, gaze=(0.0, 0.0)):
     rx, ry = 0.0375, 0.0405
+    # where the iris/pupil sit inside the eye-white (in iris-radius units)
+    gx = gaze[0] * rx * 0.46
+    gy = gaze[1] * ry * 0.46
 
     socket = ellipse_mask(cx, cy, rx * 1.22, ry * 1.18, 10.0)
     multiply(scene, (0.62, 0.58, 0.60), socket * 0.35)
 
     sclera = ellipse_mask(cx, cy, rx, ry, 1.8)
-    scol = paint_form(sclera, (0.973, 0.961, 0.945), radius=16.0, ambient=0.62,
-                      diffuse=0.48, occl=0.42)
+    scol = paint_form(sclera, (0.957, 0.941, 0.918), radius=16.0, ambient=0.60,
+                      diffuse=0.48, occl=0.46)
     over(scene, scol, sclera)
+    # faint pink inner-corner and a cool upper shadow for roundness
+    multiply(scene, (0.84, 0.70, 0.66),
+             ellipse_mask(cx - rx * 0.78, cy + ry * 0.12, rx * 0.26, ry * 0.26, 5.0)
+             * sclera * 0.5)
 
     # iris, nearly filling the eye -> wide-eyed innocence
-    ir = rx * 0.90
-    iris = ellipse_mask(cx, cy + 0.0012, ir, ir * 1.03, 1.6)
+    ir = rx * 0.92
+    icx, icy = cx + gx, cy + 0.0012 + gy
+    iris = ellipse_mask(icx, icy, ir, ir * 1.03, 1.6)
     nx, ny, nz, h = normals(iris, 14.0)
     rad = np.clip(1.0 - h, 0, 1)
     icol = np.empty((SS, SS, 3), dtype=np.float32)
-    c_in, c_out = (0.839, 0.714, 0.231), (0.420, 0.502, 0.196)
+    # amber-green: luminous gold-green centre into a deep amber rim
+    c_in, c_out = (0.706, 0.639, 0.278), (0.286, 0.329, 0.133)
     for c in range(3):
-        icol[..., c] = c_in[c] + (c_out[c] - c_in[c]) * np.clip(rad * 1.5, 0, 1)
+        icol[..., c] = c_in[c] + (c_out[c] - c_in[c]) * np.clip(rad * 1.45, 0, 1)
     # a warm lower rim where light bounces through
-    bounce = np.clip((np.linspace(0, 1, SS, dtype=np.float32)[:, None] - (cy + ir * 0.25))
+    bounce = np.clip((np.linspace(0, 1, SS, dtype=np.float32)[:, None] - (icy + ir * 0.25))
                      / (ir * 0.9), 0, 1)
-    icol += np.asarray((0.35, 0.26, 0.05), np.float32).reshape(1, 1, 3) * bounce
+    icol += np.asarray((0.33, 0.27, 0.06), np.float32).reshape(1, 1, 3) * bounce
     over(scene, np.clip(icol, 0, 1), iris)
 
     # striations
     stri = mask_img()
     ds = ImageDraw.Draw(stri)
     rng = np.random.default_rng(SEED + int(cx * 10000))
-    for i in range(34):
-        a = i / 34 * math.tau + rng.random() * 0.06
-        ds.line([(P(cx + math.cos(a) * ir * 0.34), P(cy + math.sin(a) * ir * 0.34)),
-                 (P(cx + math.cos(a) * ir * 0.98), P(cy + math.sin(a) * ir * 0.98))],
+    for i in range(36):
+        a = i / 36 * math.tau + rng.random() * 0.06
+        ds.line([(P(icx + math.cos(a) * ir * 0.34), P(icy + math.sin(a) * ir * 0.34)),
+                 (P(icx + math.cos(a) * ir * 0.98), P(icy + math.sin(a) * ir * 0.98))],
                 fill=255, width=int(P(0.0016)))
-    multiply(scene, (0.70, 0.62, 0.40), to_f(blur(stri, 2.0)) * iris * 0.45)
+    multiply(scene, (0.64, 0.56, 0.34), to_f(blur(stri, 2.0)) * iris * 0.50)
 
-    # dark limbal ring
-    ring = np.clip(to_f(blur(Image.fromarray((iris * 255).astype(np.uint8), "L"), 3.0))
-                   - to_f(blur(Image.fromarray((iris * 255).astype(np.uint8), "L"), 0.8)),
-                   0, 1)
-    multiply(scene, (0.30, 0.26, 0.18), np.clip(ring * 3.0, 0, 1) * 0.65)
+    # dark limbal ring -- the key to not looking like a flat sticker
+    iris_u8 = Image.fromarray((iris * 255).astype(np.uint8), "L")
+    ring = np.clip(to_f(blur(iris_u8, 3.4)) - to_f(blur(iris_u8, 0.8)), 0, 1)
+    multiply(scene, (0.16, 0.14, 0.09), np.clip(ring * 3.4, 0, 1) * 0.85)
 
     # big dilated pupil
-    pr = ir * 0.62
-    pupil = ellipse_mask(cx, cy + 0.0016, pr * 0.92, pr * 1.06, 1.6)
-    over(scene, (0.055, 0.043, 0.055), pupil * 0.97)
+    pr = ir * 0.60
+    pupil = ellipse_mask(icx, icy + 0.0004, pr * 0.92, pr * 1.06, 1.6)
+    over(scene, (0.047, 0.039, 0.051), pupil * 0.98)
 
-    # catchlights
+    # catchlights: a crisp key highlight upper-left, a dim fill lower-right
     cl = mask_img()
     dc = ImageDraw.Draw(cl)
-    r1 = rx * 0.30
-    dc.ellipse([P(cx - rx * 0.44 - r1), P(cy - ry * 0.40 - r1),
-                P(cx - rx * 0.44 + r1), P(cy - ry * 0.40 + r1)], fill=255)
-    r2 = rx * 0.13
-    dc.ellipse([P(cx + rx * 0.34 - r2), P(cy + ry * 0.30 - r2),
-                P(cx + rx * 0.34 + r2), P(cy + ry * 0.30 + r2)], fill=210)
-    over(scene, (1.0, 0.99, 0.96), to_f(blur(cl, 2.2)) * 0.95)
+    r1 = rx * 0.24
+    dc.ellipse([P(icx - rx * 0.40 - r1), P(icy - ry * 0.42 - r1),
+                P(icx - rx * 0.40 + r1), P(icy - ry * 0.42 + r1)], fill=255)
+    r2 = rx * 0.10
+    dc.ellipse([P(icx + rx * 0.30 - r2), P(icy + ry * 0.32 - r2),
+                P(icx + rx * 0.30 + r2), P(icy + ry * 0.32 + r2)], fill=200)
+    over(scene, (1.0, 0.99, 0.96), to_f(blur(cl, 1.8)) * 0.98)
 
     # lid line + lash, heavier on top
     lid = mask_img()
