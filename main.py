@@ -30,9 +30,13 @@ def output_dir() -> str:
     return d
 
 
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+PNG_IEND = b"IEND\xaeB\x60\x82"   # type + CRC of the empty trailing chunk
+
+
 def png_dimensions(data: bytes):
     """Return (width, height) from a PNG's IHDR, or None if not a PNG."""
-    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n":
+    if len(data) < 24 or data[:8] != PNG_MAGIC:
         return None
     if data[12:16] != b"IHDR":
         return None
@@ -40,21 +44,35 @@ def png_dimensions(data: bytes):
     return width, height
 
 
-def main() -> int:
-    with open(SOURCE, "rb") as fh:
-        data = fh.read()
-
+def validate(data: bytes):
+    """Mirror the gate's checks so a bad file fails here, loudly, first."""
     dims = png_dimensions(data)
     if dims is None:
         raise SystemExit("entry.png is not a valid PNG")
     if dims != (1024, 1024):
         raise SystemExit(f"entry.png must be 1024x1024, got {dims[0]}x{dims[1]}")
+    if not data.endswith(PNG_IEND):
+        raise SystemExit("entry.png is truncated (missing IEND trailer)")
     if len(data) > MAX_BYTES:
         raise SystemExit(f"entry.png is {len(data)} bytes, over the 1 MiB limit")
+    return dims
 
-    dest = os.path.join(output_dir(), "entry.png")
-    with open(dest, "wb") as fh:
+
+def main() -> int:
+    with open(SOURCE, "rb") as fh:
+        data = fh.read()
+
+    dims = validate(data)
+
+    # write atomically: a partial write must never leave a corrupt entry.png
+    out = output_dir()
+    dest = os.path.join(out, "entry.png")
+    tmp = os.path.join(out, ".entry.png.tmp")
+    with open(tmp, "wb") as fh:
         fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, dest)
 
     print(f"wrote {dest} ({dims[0]}x{dims[1]}, {len(data)} bytes)")
     return 0
